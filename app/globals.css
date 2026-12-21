@@ -1,0 +1,88 @@
+@import 'tailwindcss';
+@config '../tailwind.config.mjs';
+@import 'tw-animate-css';
+
+/* Design Tokens */
+@layer base {
+  :root {
+    --so-background: #0B0D12;
+    --so-surface: #12151D;
+    --so-sidebar: #191D28;
+    --so-secondary: #202431;
+    --so-elevated: #292E3B;
+    --so-primary-text: #F5F6FA;
+    --so-secondary-text: #A2A8B6;
+    --so-muted: #727989;
+    --so-border: rgba(255, 255, 255, 0.10);
+    --so-amber: #FFB547;
+    --so-orange: #FF8C32;
+    --so-success: #35D477;
+    --so-warning: #F2B84B;
+    --so-error: #F05B5B;
+  }
+
+  html,
+  body {
+    background-color: var(--so-background);
+    color: var(--so-primary-text);
+    font-feature-settings: 'rlig' 'calt';
+    font-family: var(--font-sans);
+  }
+
+  button:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--so-amber);
+    outline-offset: 2px;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Animation Keyframes */
+@keyframes breathe {
+  0%, 100% { opacity: 0.8; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+
+@keyframes pulse-expand {
+  0% { transform: scale(1) translate(-50%, -50%); opacity: 0.6; }
+  50% { transform: scale(1.3) translate(-50%, -50%); opacity: 0.2; }
+  100% { transform: scale(1) translate(-50%, -50%); opacity: 0.6; }
+}
+
+@keyframes fade-slide-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes fade-slide-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-10px); }
+}
+
+/* Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
