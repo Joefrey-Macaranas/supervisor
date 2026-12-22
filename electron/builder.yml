@@ -16,7 +16,7 @@ appId: com.screenoperator.app
      schemes: ['screen-operator']
  
  mac:
-   icon: 'assets/icons/icon.png'
+   icon: 'ScreenOperator.app/Contents/Resources/iconset/icon_512x512.png'
    category: 'public.app-category.utilities'
    
    artifactName: '${productName}-${os}-${arch}.${ext}'

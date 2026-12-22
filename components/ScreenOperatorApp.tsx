@@ -1,11 +1,14 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
 import {
   Activity,
   CheckCircle2,
   CircleHelp,
-  LayoutDashboard,
+  Globe,
+  Laptop,
+  Mic,
   MonitorUp,
   Pause,
   Play,
@@ -25,51 +28,56 @@ import {
   LocalHelperClient,
   type HelperStatus,
 } from '@/lib/helperClient';
+import {
+  UNKNOWN_PERMISSION_STATUSES,
+  type NativePermissionStatuses,
+  type SystemPermissionId,
+} from '@/lib/nativePermissions';
 import type { WindowBounds } from '@/lib/safety';
 import type { ActionLogEntry } from '@/lib/tools';
 
-type WorkspaceView = 'setup' | 'operator' | 'activity' | 'helper';
+type WorkspaceView = 'setup' | 'operator' | 'activity' | 'helper' | 'voice' | 'privacy';
 
 const INITIAL_PERMISSIONS: SetupPermission[] = [
   {
     id: 'accessibility',
     title: 'Accessibility',
-    description: 'Let the local helper click, type, and scroll in apps.',
-    status: 'not-allowed',
+    description: 'Click, type and scroll in apps.',
+    status: 'unknown',
     isRequired: true,
   },
   {
     id: 'screen-recording',
     title: 'Screen Recording',
-    description: 'Allow your browser to share the screen you choose.',
-    status: 'not-allowed',
-    isRequired: true,
-  },
-  {
-    id: 'automation',
-    title: 'Automation',
-    description: 'Let the local helper switch apps and control windows.',
-    status: 'not-allowed',
+    description: 'See the screen you share.',
+    status: 'unknown',
     isRequired: true,
   },
   {
     id: 'microphone',
     title: 'Microphone',
-    description: 'Use voice commands during an operator session.',
-    status: 'not-allowed',
+    description: 'Hear your voice commands.',
+    status: 'unknown',
     isRequired: false,
+  },
+  {
+    id: 'automation',
+    title: 'Automation',
+    description: 'Switch apps and control windows.',
+    status: 'unknown',
+    isRequired: true,
   },
   {
     id: 'browser-access',
     title: 'Browser access',
-    description: 'Choose a browser when you need to work with web forms.',
+    description: 'Work with tabs and web forms.',
     status: 'not-allowed',
-    isRequired: false,
+    isRequired: true,
   },
   {
     id: 'live-captions',
     title: 'Live captions',
-    description: 'Show speech transcripts while a session is active.',
+    description: 'Show live speech transcripts while a session is active.',
     status: 'not-allowed',
     isRequired: false,
   },
@@ -80,17 +88,31 @@ const NAV_ITEMS: Array<{
   label: string;
   icon: LucideIcon;
 }> = [
-  { id: 'setup', label: 'Setup', icon: ShieldCheck },
-  { id: 'operator', label: 'Operator', icon: LayoutDashboard },
-  { id: 'activity', label: 'Activity log', icon: Activity },
-  { id: 'helper', label: 'Local helper', icon: Wrench },
+  { id: 'setup', label: 'Setup', icon: Settings2 },
+  { id: 'operator', label: 'Computer', icon: Laptop },
+  { id: 'helper', label: 'Browser', icon: Globe },
+  { id: 'voice', label: 'Voice & captions', icon: Mic },
+  { id: 'privacy', label: 'Privacy', icon: ShieldCheck },
 ];
 
 const VIEW_TITLES: Record<WorkspaceView, string> = {
-  setup: 'Setup',
-  operator: 'Operator',
+  setup: 'Set up your Mac',
+  operator: 'Computer',
   activity: 'Activity log',
-  helper: 'Local helper',
+  helper: 'Browser',
+  voice: 'Voice & captions',
+  privacy: 'Privacy',
+};
+
+const SYSTEM_SETTINGS_LINKS: Record<SystemPermissionId, string> = {
+  accessibility:
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
+  'screen-recording':
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+  microphone:
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+  automation:
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_Automation',
 };
 
 const INITIAL_SETTINGS: OperatorSettings = {
@@ -137,7 +159,12 @@ export function ScreenOperatorApp() {
 function OperatorWorkspace() {
   const { state, transition } = useSessionState();
   const [activeView, setActiveView] = useState<WorkspaceView>('setup');
-  const [permissions, setPermissions] = useState(INITIAL_PERMISSIONS);
+  const [nativePermissions, setNativePermissions] = useState<NativePermissionStatuses>(
+    UNKNOWN_PERMISSION_STATUSES
+  );
+  const [automationProbeRequested, setAutomationProbeRequested] = useState(false);
+  const [captionsEnabled, setCaptionsEnabled] = useState(false);
+  const [permissionMessage, setPermissionMessage] = useState<string>();
   const [settings, setSettings] = useState(INITIAL_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [actionLog, setActionLog] = useState<ActionLogEntry[]>([]);
@@ -148,6 +175,22 @@ function OperatorWorkspace() {
   const [screenBounds, setScreenBounds] = useState<WindowBounds | null>(null);
   const helperClient = useRef<LocalHelperClient | null>(null);
 
+  const permissions: SetupPermission[] = INITIAL_PERMISSIONS.map((permission) => {
+    if (permission.id === 'browser-access') {
+      return {
+        ...permission,
+        status: helperStatus === 'connected' ? 'allowed' : 'not-allowed',
+      };
+    }
+    if (permission.id === 'live-captions') {
+      return {
+        ...permission,
+        status: captionsEnabled ? 'allowed' : 'not-allowed',
+      };
+    }
+    return { ...permission, status: nativePermissions[permission.id] };
+  });
+
   const requiredPermissionsAllowed = permissions
     .filter((permission) => permission.isRequired)
     .every((permission) => permission.status === 'allowed');
@@ -156,17 +199,73 @@ function OperatorWorkspace() {
     return () => helperClient.current?.disconnect();
   }, []);
 
-  const togglePermission = (permissionId: string) => {
-    setPermissions((current) =>
-      current.map((permission) =>
-        permission.id === permissionId
-          ? {
-              ...permission,
-              status: permission.status === 'allowed' ? 'not-allowed' : 'allowed',
-            }
-          : permission
-      )
-    );
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      if (!window.screenOperator) {
+        if (active) {
+          setNativePermissions(UNKNOWN_PERMISSION_STATUSES);
+          setPermissionMessage(
+            'Open this screen in the macOS app to verify system permissions.'
+          );
+        }
+        return;
+      }
+
+      try {
+        const status = await window.screenOperator.getPermissionStatuses(
+          automationProbeRequested
+        );
+        if (active) {
+          setNativePermissions(status);
+          setPermissionMessage(undefined);
+        }
+      } catch (error) {
+        if (active) {
+          setPermissionMessage(
+            error instanceof Error ? error.message : 'Could not check macOS permissions.'
+          );
+        }
+      }
+    };
+
+    void refresh();
+    window.addEventListener('focus', refresh);
+    const intervalId = window.setInterval(refresh, 3000);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+      window.clearInterval(intervalId);
+    };
+  }, [automationProbeRequested]);
+
+  const handlePermissionAction = async (permissionId: SetupPermission['id']) => {
+    if (permissionId === 'browser-access') {
+      setActiveView('helper');
+      return;
+    }
+    if (permissionId === 'live-captions') {
+      setCaptionsEnabled((enabled) => !enabled);
+      return;
+    }
+
+    if (permissionId === 'automation') setAutomationProbeRequested(true);
+    try {
+      if (window.screenOperator) {
+        const status = await window.screenOperator.requestSystemPermission(permissionId);
+        setNativePermissions(status);
+        setPermissionMessage(undefined);
+      } else {
+        window.location.assign(SYSTEM_SETTINGS_LINKS[permissionId]);
+        setPermissionMessage(
+          'System Settings opened. Permission status can only be verified in the macOS app.'
+        );
+      }
+    } catch (error) {
+      setPermissionMessage(
+        error instanceof Error ? error.message : 'Could not open macOS System Settings.'
+      );
+    }
   };
 
   const continueToOperator = () => {
@@ -231,8 +330,11 @@ function OperatorWorkspace() {
         return (
           <SetupWindow
             permissionStates={permissions}
-            onPermissionToggle={togglePermission}
             allAllowed={requiredPermissionsAllowed}
+            captionsEnabled={captionsEnabled}
+            statusMessage={permissionMessage}
+            onPermissionAction={handlePermissionAction}
+            onCaptionsChange={setCaptionsEnabled}
             onStartSession={continueToOperator}
           />
         );
@@ -274,19 +376,8 @@ function OperatorWorkspace() {
         );
       case 'helper':
         return (
-          <section className="mx-auto w-full max-w-6xl" aria-labelledby="helper-title">
-            <div className="mb-6">
-              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-amber-400">
-                Desktop connection
-              </p>
-              <h1 id="helper-title" className="text-2xl font-semibold text-white">
-                Local macOS helper
-              </h1>
-              <p className="mt-2 text-sm text-slate-400">
-                Pair the browser with the helper running on this Mac.
-              </p>
-            </div>
-            <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0f1217]">
+          <section className="macos-page-body" aria-labelledby="helper-title">
+            <div className="macos-page-card">
               <HelperPanel
                 url={helperUrl}
                 token={helperToken}
@@ -302,27 +393,126 @@ function OperatorWorkspace() {
             </div>
           </section>
         );
+      case 'voice':
+        return (
+          <section className="macos-page-body" aria-labelledby="voice-title">
+            <div className="macos-page-card">
+              <div className="macos-page-section-heading">
+                <h2 id="voice-title">Voice &amp; captions</h2>
+                <p>Manage microphone access and live transcript display.</p>
+              </div>
+              <div className="macos-setting-row">
+                <div>
+                  <h3>Microphone</h3>
+                  <p>
+                    {nativePermissions.microphone === 'allowed'
+                      ? 'Microphone access is allowed.'
+                      : nativePermissions.microphone === 'not-allowed'
+                        ? 'Microphone access is not allowed.'
+                        : 'Microphone access has not been verified.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="macos-secondary-button"
+                  onClick={() => void handlePermissionAction('microphone')}
+                >
+                  Open Settings
+                  <MonitorUp className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="macos-setting-row">
+                <div>
+                  <h3>Live captions</h3>
+                  <p>
+                    {captionsEnabled
+                      ? 'Captions are enabled for the next operator session.'
+                      : 'Show speech transcripts while a session is active.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={captionsEnabled}
+                  aria-label="Live captions"
+                  onClick={() => setCaptionsEnabled((enabled) => !enabled)}
+                  className={`setup-switch ${captionsEnabled ? 'is-on' : ''}`}
+                >
+                  <span />
+                </button>
+              </div>
+            </div>
+          </section>
+        );
+      case 'privacy':
+        return (
+          <section className="macos-page-body" aria-labelledby="privacy-title">
+            <div className="macos-page-card">
+              <div className="macos-page-section-heading">
+                <h2 id="privacy-title">Privacy &amp; permissions</h2>
+                <p>System access is checked from macOS and is never marked allowed by a manual toggle.</p>
+              </div>
+              {permissions
+                .filter((permission) => permission.id !== 'live-captions')
+                .map((permission) => (
+                  <div className="macos-setting-row" key={permission.id}>
+                    <div>
+                      <h3>{permission.title}</h3>
+                      <p>
+                        {permission.id === 'browser-access'
+                          ? helperStatus === 'connected'
+                            ? 'The local helper is connected.'
+                            : 'Connect the local helper to use browser and desktop controls.'
+                          : permission.status === 'allowed'
+                            ? 'Allowed by macOS.'
+                            : permission.status === 'not-allowed'
+                              ? 'Not allowed by macOS.'
+                              : 'Status unavailable until checked in the macOS app.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="macos-secondary-button"
+                      onClick={() => void handlePermissionAction(permission.id)}
+                    >
+                      {permission.id === 'browser-access' ? 'Connect' : 'Open Settings'}
+                      <MonitorUp className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              <div className="macos-page-actions">
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="macos-secondary-button"
+                >
+                  Capture &amp; safety settings
+                </button>
+              </div>
+            </div>
+          </section>
+        );
     }
   };
 
-  return (
-    <div className="flex h-dvh min-h-0 overflow-hidden bg-[#0B0D12] text-[#F5F6FA]">
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-white/[0.08] bg-[#10131a] lg:flex">
-        <div className="flex h-[72px] items-center gap-3 border-b border-white/[0.08] px-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-[#1a140b] shadow-lg shadow-amber-950/30">
-            <MonitorUp className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <div>
-            <p className="text-sm font-semibold tracking-tight text-white">Screen Operator</p>
-            <p className="text-[11px] text-slate-500">Supervised desktop control</p>
-          </div>
-        </div>
+  const activeSubtitle: Record<WorkspaceView, string> = {
+    setup: 'Choose what Screen Operator can see and control.',
+    operator: 'Review and supervise your active desktop session.',
+    helper: 'Connect the local helper to control your Mac.',
+    voice: 'Configure voice input and live captions.',
+    privacy: 'Review and manage macOS permissions.',
+    activity: 'Review recent operator actions.',
+  };
 
-        <div className="px-3 pt-6">
-          <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-600">
-            Workspace
-          </p>
-          <nav aria-label="Main navigation" className="space-y-1">
+  return (
+    <div className="macos-desktop">
+      <div className="macos-window">
+        <aside className="macos-sidebar">
+          <div className="macos-brand">
+            <Image src="/operator-orb.png" alt="" width={48} height={48} />
+            <span>Screen Operator</span>
+          </div>
+          <nav className="macos-navigation" aria-label="Main navigation">
             {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
               const active = activeView === id;
               return (
@@ -331,105 +521,57 @@ function OperatorWorkspace() {
                   type="button"
                   aria-current={active ? 'page' : undefined}
                   onClick={() => setActiveView(id)}
-                  className={`flex min-h-10 w-full items-center gap-3 rounded-lg px-3 text-left text-sm transition-colors ${
-                    active
-                      ? 'bg-amber-500/[0.12] font-medium text-amber-200'
-                      : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
-                  }`}
+                  className={`macos-nav-item ${active ? 'is-active' : ''}`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  {label}
-                  {active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-amber-400" />}
+                  <Icon aria-hidden="true" />
+                  <span>{label}</span>
                 </button>
               );
             })}
           </nav>
-        </div>
 
-        <div className="mt-auto border-t border-white/[0.08] p-4">
-          <div className="rounded-xl border border-white/[0.08] bg-[#0c0e12] p-3">
-            <div className="flex items-center gap-2">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  helperStatus === 'connected' ? 'bg-emerald-400' : 'bg-slate-500'
-                }`}
-              />
-              <span className="text-xs font-medium text-slate-300">
-                Helper {helperStatus === 'connected' ? 'connected' : 'not connected'}
-              </span>
+          <div className="macos-sidebar-bottom">
+            <div className="macos-helper-status">
+              <span className={helperStatus === 'connected' ? 'is-connected' : ''} />
+              <span>Helper {helperStatus === 'connected' ? 'connected' : 'not connected'}</span>
             </div>
+            <button
+              type="button"
+              onClick={() => setActiveView('activity')}
+              className={`macos-nav-item macos-utility-link ${
+                activeView === 'activity' ? 'is-active' : ''
+              }`}
+            >
+              <Activity aria-hidden="true" />
+              <span>Activity log</span>
+            </button>
             <button
               type="button"
               onClick={() => setActiveView('helper')}
-              className="mt-2 text-xs text-amber-300 transition-colors hover:text-amber-200"
+              className="macos-nav-item macos-utility-link"
             >
-              {helperStatus === 'connected' ? 'Manage connection' : 'Pair local helper'}
+              <CircleHelp aria-hidden="true" />
+              <span>Help</span>
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="mt-3 flex min-h-10 w-full items-center gap-3 rounded-lg px-3 text-sm text-slate-400 transition-colors hover:bg-white/[0.04] hover:text-slate-200"
-          >
-            <Settings2 className="h-4 w-4" aria-hidden="true" />
-            Settings
-          </button>
+        </aside>
+
+        <div className="macos-main">
+          {activeView === 'setup' ? (
+            renderView()
+          ) : (
+            <>
+              <header className="macos-page-header">
+                <div>
+                  <h1>{VIEW_TITLES[activeView]}</h1>
+                  <p>{activeSubtitle[activeView]}</p>
+                </div>
+                <Image src="/operator-orb.png" alt="" width={112} height={112} />
+              </header>
+              <main className="macos-page-scroll">{renderView()}</main>
+            </>
+          )}
         </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex min-h-[68px] items-center justify-between gap-4 border-b border-white/[0.08] bg-[#0f1217] px-4 sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="lg:hidden">
-              <MonitorUp className="h-5 w-5 text-amber-400" aria-hidden="true" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-white">{VIEW_TITLES[activeView]}</p>
-              <p className="hidden text-[11px] text-slate-500 sm:block">
-                {activeView === 'setup'
-                  ? 'Prepare your workspace for a supervised session'
-                  : 'Screen Operator workspace'}
-              </p>
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <SessionStateBadge state={state} />
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              aria-label="Open settings"
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/[0.08] text-slate-400 transition-colors hover:bg-white/[0.05] hover:text-white"
-            >
-              <Settings2 className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        </header>
-
-        <nav
-          aria-label="Mobile navigation"
-          className="flex gap-1 overflow-x-auto border-b border-white/[0.08] bg-[#10131a] px-3 py-2 lg:hidden"
-        >
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              aria-current={activeView === id ? 'page' : undefined}
-              onClick={() => setActiveView(id)}
-              className={`inline-flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-xs font-medium ${
-                activeView === id
-                  ? 'bg-amber-500/[0.12] text-amber-200'
-                  : 'text-slate-400 hover:bg-white/[0.04]'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-              {label}
-            </button>
-          ))}
-        </nav>
-
-        <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-          {renderView()}
-        </main>
       </div>
 
       <SettingsModal

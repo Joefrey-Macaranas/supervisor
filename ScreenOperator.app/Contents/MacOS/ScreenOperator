@@ -3,7 +3,7 @@
 # Launches the Next.js frontend as a native window
 
 # Change to the project directory
-cd "/Users/joefreymacaranas/Downloads/supervisor-main"
+cd "/Users/joefreymacaranas/Desktop/supervisor-main"
 
 # Check if Next.js dev server is already running
 if ! curl -s http://127.0.0.1:3000 > /dev/null 2>&1; then
