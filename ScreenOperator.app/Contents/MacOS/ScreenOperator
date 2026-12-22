@@ -1,0 +1,29 @@
+#!/bin/bash
+# Screen Operator macOS Application Launcher
+# Launches the Next.js frontend as a native window
+
+# Change to the project directory
+cd "/Users/joefreymacaranas/Downloads/supervisor-main"
+
+# Check if Next.js dev server is already running
+if ! curl -s http://127.0.0.1:3000 > /dev/null 2>&1; then
+  echo "Starting Next.js development server..."
+  npm run dev &
+  # Wait for server to start
+  for i in {1..30}; do
+    if curl -s http://127.0.0.1:3000 > /dev/null 2>&1; then
+      break
+    fi
+    sleep 1
+  done
+fi
+
+# Open the app in the default browser with native window properties
+open -a "Google Chrome" --args --start-fullscreen http://127.0.0.1:3000 2>/dev/null || \
+open -a "Safari" http://127.0.0.1:3000 2>/dev/null || \
+open http://127.0.0.1:3000
+
+# Also try opening with VS Code if available
+open -a "Visual Studio Code" http://127.0.0.1:3000 2>/dev/null || true
+
+echo "Screen Operator launched at http://127.0.0.1:3000"

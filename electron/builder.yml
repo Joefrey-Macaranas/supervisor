@@ -1,0 +1,51 @@
+productName: Screen Operator
+appId: com.screenoperator.app
+ Copyright: 'Copyright © 2024 Screen Operator'
+ 
+ electronLatestRelease: false
+ electronCommonVersion: '30'
+ 
+ files:
+   - 'dist/**/*'
+   - '!dist/**/*.map'
+   - '!node_modules/.cache/**'
+   - '!node_modules/fastify/**'
+   
+ protocols:
+   - name: 'screen-operator'
+     schemes: ['screen-operator']
+ 
+ mac:
+   icon: 'assets/icons/icon.png'
+   category: 'public.app-category.utilities'
+   
+   artifactName: '${productName}-${os}-${arch}.${ext}'
+   
+   hardenedRuntime: true
+   gatekeeperAssessment: false
+   gatekeeperEnable: false
+   
+   entitlements: 'resources/entitlements.plist'
+   entitlementsInherit: 'resources/entitlements.plist'
+   
+   darkMode: true
+   
+   window:
+     title: 'Screen Operator'
+     width: 1400
+     height: 900
+     minWidth: 1000
+     minHeight: 700
+   
+   gatekeeper: 'test'
+   
+   patch:
+     files:
+       - 'dist/**/*.{js,css,html,png,jpg,svg}'
+   
+ publish:
+   - provider: github
+     repo: 'screen-operator/screen-operator'
+     tag: 'v${nextVersion}'
+     draft: false
+     prerelease: false
